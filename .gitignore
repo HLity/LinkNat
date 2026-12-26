@@ -1,0 +1,9 @@
+*
+!/.gitignore
+!/README.md
+!/Build.ps1
+!/src/
+!/src/PalRelay.cs
+!/.github/
+!/.github/workflows/
+!/.github/workflows/build.yml

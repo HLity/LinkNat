@@ -1,0 +1,33 @@
+name: Windows relay
+on:
+  push:
+    branches: [main]
+    tags: ['relay-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./Build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkNat-Relay-win-x64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Publish relay preview
+        if: startsWith(github.ref, 'refs/tags/relay-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" --verify-tag --prerelease --title "LinkNat $env:GITHUB_REF_NAME" --notes "Windows x64 relay only. Requires a separately configured WireGuard tunnel." dist/LinkNat-Relay-win-x64.zip dist/SHA256SUMS.txt
