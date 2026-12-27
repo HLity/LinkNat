@@ -5,6 +5,9 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.5.0.0")]
+
 class PalRelay {
     class Peer {
         public UdpClient Tunnel;

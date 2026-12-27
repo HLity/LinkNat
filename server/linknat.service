@@ -1,0 +1,22 @@
+[Unit]
+Description=LinkNat encrypted endpoint directory
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /opt/linknat/directory.py
+DynamicUser=yes
+Group=www-data
+RuntimeDirectory=linknat
+RuntimeDirectoryMode=0750
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=64M
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target
