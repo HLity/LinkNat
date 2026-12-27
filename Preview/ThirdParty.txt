@@ -1,0 +1,17 @@
+LinkNat 1.1.0
+
+EasyTier 2.7.2 (standalone executables, unmodified)
+https://github.com/EasyTier/EasyTier/tree/v2.7.2
+https://github.com/EasyTier/EasyTier/releases/tag/v2.7.2
+See EasyTier-LICENSE.txt.
+
+Packet.dll: WinPcap 4.1.3 x64, Riverbed Technology, Inc.
+https://www.winpcap.org/install/bin/WinPcap_4_1_3.exe
+See WinPcap-LICENSE.txt. No capture driver is installed.
+
+NATMap 20261109 (standalone executable, unmodified)
+https://github.com/heiher/natmap/releases/tag/20261109
+See NatMap-LICENSE.txt.
+
+Wintun 0.14.1 | https://www.wintun.net/ | Wintun-LICENSE.txt
+Microsoft Fluent UI System Icons | FluentIcons-LICENSE.txt

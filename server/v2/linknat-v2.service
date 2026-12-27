@@ -1,0 +1,24 @@
+[Unit]
+Description=LinkNat private network directory
+After=network-online.target
+[Service]
+DynamicUser=yes
+Group=www-data
+RuntimeDirectory=linknat-v2
+StateDirectory=linknat-v2
+StateDirectoryMode=0700
+RuntimeDirectoryMode=0750
+UMask=0077
+LoadCredential=admin:/etc/linknat-v2/admin
+EnvironmentFile=/etc/linknat-v2/address
+WorkingDirectory=/opt/linknat-v2
+ExecStart=/usr/bin/python3 -B api.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+[Install]
+WantedBy=multi-user.target

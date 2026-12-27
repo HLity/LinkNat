@@ -22,6 +22,12 @@
 !/Android/AndroidManifest.xml
 !/Android/Build.ps1
 !/server/
+!/server/v2/
+!/server/v2/README.md
+!/server/v2/*.py
+!/server/v2/*.html
+!/server/v2/*.service
+!/server/v2/*.sh
 !/server/directory.py
 !/server/linknat.service
 !/server/http.conf
@@ -30,3 +36,14 @@
 !/server/deploy.sh
 !/server/README.md
 !/.gitattributes
+!/Preview/
+!/Preview/*.cs
+!/Preview/*.csproj
+!/Preview/*.xaml
+!/Preview/*.manifest
+!/Preview/*.ico
+!/Preview/*.iss
+!/Preview/*.ps1
+!/Preview/*.txt
+!/Preview/Art/
+!/Preview/Art/*.png

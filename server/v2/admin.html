@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LinkNat · 网络管理</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#192230;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+header{background:white;border-bottom:1px solid #dde3ea;padding:16px 5%;font-size:18px;font-weight:600}
+b{background:#0067c0;color:white;border-radius:6px;padding:3px 9px;margin-right:10px}
+main{max-width:720px;margin:6vh auto;padding:0 16px}h1{font-size:28px}section{padding:22px;background:white;border:1px solid #dee3e9;border-radius:8px;margin:12px 0}
+form,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+input,button{font:inherit;padding:8px 15px;border-radius:6px;border:1px solid #ced6df;background:white}
+input{flex:1;min-width:130px}button{cursor:pointer}button:hover{filter:brightness(.95)}form button{background:#0067c0;color:white;border-color:transparent}
+p{color:#576170;font-size:14px;margin:5px 0 14px}#clear{color:#ab2336}output{color:#075fa9}
+</style>
+<header><b>N</b>LinkNat 1.1.0</header><main><h1>网络管理</h1>
+<section><form id="login"><input id="token" type="password" placeholder="管理密钥" aria-label="管理密钥" required><button>登录 / 刷新</button></form></section>
+<div hidden id="panel">
+<section class="line"><strong id="status"></strong><span id="count"></span></section>
+<section><strong>网络邀请码</strong><p>重新设置将重建网络并关闭中转。已建立的直连不会立即断开。</p>
+<form id="change"><input id="code" type="password" autocomplete="new-password" placeholder="自定义邀请码" required><button>设置邀请码</button></form></section>
+<section class="line"><div><strong>VPS 中转</strong><p>启用后成员可获取中转地址，游戏流量可能消耗服务器带宽。</p></div><button id="relay"></button></section>
+<section class="line"><strong>停止分发地址并清除邀请码</strong><button id="clear">停用网络</button></section></div>
+<output id="msg" role="status"></output></main>
+<script>
+const $=id=>document.getElementById(id)
+let enabled=false
+async function run(action){
+ $('msg').textContent='处理中…'
+ try{
+ const res=await fetch('/v2/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:$('token').value,action,code:action==='set'?$('code').value:''})})
+ if(!res.ok)throw Error(res.status===403?'管理密钥无效':'请求失败：'+res.status)
+ const s=await res.json()
+ $('panel').hidden=false
+ $('status').textContent=s.enabled?'网络已启用':'尚未设置邀请码'
+ $('count').textContent='近期在线：'+s.count+' 台'
+ enabled=s.relay
+ $('relay').disabled=!s.enabled
+ $('relay').textContent=enabled?'关闭中转':'开启中转'
+ $('clear').disabled=!s.enabled
+ $('code').value=''
+ $('msg').textContent='已更新 · '+new Date().toLocaleTimeString()
+ }catch(e){$('panel').hidden=true;$('msg').textContent=e.message}
+}
+$('login').onsubmit=e=>{e.preventDefault();run('status')}
+$('change').onsubmit=e=>{e.preventDefault();if(confirm('确认设置新的网络邀请码？'))run('set')}
+$('relay').onclick=()=>run(enabled?'off':'on')
+$('clear').onclick=()=>{if(confirm('确认停用网络？'))run('clear')}
+</script></html>

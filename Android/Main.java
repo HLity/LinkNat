@@ -26,7 +26,7 @@ public final class Main extends Activity {
     int selectedAccent;
     LinearLayout root,body,nav;
     ScrollView scroll;
-    TextView state,stats,action,remote,notice;
+    TextView state,stats,action,remote,notice,localIp;
     final Handler handler=new Handler(Looper.getMainLooper());
     final Runnable tick=new Runnable(){public void run(){update();handler.postDelayed(this,1000);}};
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -168,27 +168,31 @@ public final class Main extends Activity {
         LinearLayout line=box(true);ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.mark);
         line.addView(mark,dp(43),dp(43));LinearLayout info=box(false);info.setPadding(dp(15),0,0,0);
         state=text("",22,ink,true);info.addView(state);space(info,4);
-        info.addView(text("WireGuard  ·  "+(net.prefs.getBoolean("sync",false)?"自动同步":"手动地址"),14,muted,false));
+        info.addView(text(net.mode()+"  ·  "+(net.hosted()?"邀请码":"手动地址"),14,muted,false));
         flex(line,info);hero.addView(line);space(hero,22);
         action=button("",this::toggle);hero.addView(action);space(hero,8);
         notice=text("",14,dark?0xffffb670:0xff954500,false);pad(notice,8,8);body.addView(notice);
         LinearLayout details=group(card);
-        row(details,"虚拟地址",net.prefs.contains("id")?"10.77.0."+net.prefs.getString("id",""):"未分配",null);
-        remote=row(details,"网关地址","",null);row(details,"路由范围","10.77.0.0/24",null);
+        localIp=row(details,"虚拟地址","",()->{if(!net.address.isEmpty()){copy(net.address);toast("已复制");}});
+        remote=row(details,net.hosted()?"同步服务器":"节点地址","",null);
+        if(!net.hosted()&&net.mode().equals("UDP+TCP")&&!net.prefs.getString("secondary","").isEmpty())
+            row(details,"UDP 地址",net.prefs.getString("secondary",""),null);
+        row(details,"路由范围","10.78.0.0/24",null);
         stats=text("",14,muted,false);pad(stats,0,10);details.addView(stats);
-        LinearLayout local=group(card);row(local,"本机公钥","复制",()->copy(net.publicKey));
+        LinearLayout local=group(card);
         row(local,"网络配置","",()->render(1));update();
     }
     void update(){
         if(page!=0||state==null)return;
-        long age=(System.currentTimeMillis()-net.handshake)/1000;
-        state.setText(net.busy?"处理中…":net.up?(net.handshake==0?"等待握手":age<180?"已连接":"握手超时"):"未连接");
-        action.setText(net.up?"断开连接":net.prefs.contains("pub")?"连接网络":"配置网络");
-        action.setEnabled(!net.busy);action.setAlpha(net.busy?.55f:1f);
-        remote.setText(net.endpoint.isEmpty()?"—":net.endpoint);notice.setText(net.issue);
+        boolean waiting=net.busy||net.starting||net.stopping;
+        state.setText(net.stopping?"正在断开":waiting?"处理中…":net.up?(net.address.isEmpty()?"分配地址中":net.members>0?"已连接":"等待成员"):"未连接");
+        action.setText(net.stopping?"正在断开…":net.up?"断开连接":net.configured()?"连接网络":"配置网络");
+        action.setEnabled(!waiting);action.setAlpha(waiting?.55f:1f);
+        localIp.setText(net.address.isEmpty()?"未分配":net.address);
+        remote.setText(net.endpoint().isEmpty()?"—":net.endpoint());notice.setText(net.issue);
         notice.setVisibility(net.issue.isEmpty()?View.GONE:View.VISIBLE);
         stats.setVisibility(net.up?View.VISIBLE:View.GONE);
-        stats.setText(net.summary+(net.handshake>0?"\n最近握手  "+Math.max(0,age)+" 秒前":""));
+        stats.setText(net.summary);
     }
     interface Job {void run() throws Exception;}
     void submit(Job job){
@@ -201,8 +205,9 @@ public final class Main extends Activity {
         });
     }
     void toggle(){
-        if(net.up){submit(net::disconnect);return;}
-        if(!net.prefs.contains("pub")){render(1);return;}
+        if(net.stopping||net.starting||net.busy)return;
+        if(net.up){net.disconnect();update();return;}
+        if(!net.configured()){render(1);return;}
         Intent i=VpnService.prepare(this);if(i!=null)startActivityForResult(i,8);else submit(net::connect);
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
@@ -216,22 +221,41 @@ public final class Main extends Activity {
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);e.setSaveEnabled(false);g.addView(e);space(g,7);return e;
     }
     void editor(){
-        LinearLayout local=group(card);row(local,"本机公钥","复制",()->copy(net.publicKey));
-        if(net.up){row(local,"网络运行中","返回首页断开",()->render(0));return;}
+        if(net.up||net.starting||net.stopping){row(group(card),"网络运行中","返回首页",()->render(0));return;}
+        LinearLayout modes=group(card);
+        String[] options={"UDP+TCP","TCP","UDP"};
+        TextView selected=row(modes,"传输协议",net.mode(),null);
+        LinearLayout buttons=box(true);modes.addView(buttons);space(modes,10);
         LinearLayout g=group(card);
-        CheckBox sync=switchRow(g,"自动同步网关地址",net.prefs.getBoolean("sync",true));
+        CheckBox sync=switchRow(g,"使用邀请码加入",net.hosted());
         LinearLayout auto=box(false),manual=box(false);g.addView(auto);g.addView(manual);
         int plain=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        EditText host=input(auto,"同步服务器域名","host","输入域名",plain);
-        EditText password=input(auto,"网络密码","password",net.prefs.contains("secret")&&!net.prefs.getString("secret","").isEmpty()?"留空保留原密码":"请输入网络密码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText ip=input(manual,"网关地址","ip","IPv4:端口",plain);
-        Runnable change=()->{auto.setVisibility(sync.isChecked()?View.VISIBLE:View.GONE);manual.setVisibility(sync.isChecked()?View.GONE:View.VISIBLE);};
+        EditText host=input(auto,"同步服务器域名","directory","输入域名",plain);
+        int secret=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        EditText code=input(auto,"邀请码","blank",net.configured()&&net.hosted()?"留空保留原邀请码":"输入邀请码",secret);
+        EditText ip=input(manual,"节点地址（双协议填 TCP 地址）","primary","IPv4 或域名:端口",plain);
+        LinearLayout extra=box(false);manual.addView(extra);
+        EditText udp=input(extra,"UDP 地址","secondary","留空使用相同地址和端口",plain);
+        EditText password=input(manual,"网络密码","blank",net.configured()&&!net.hosted()?"留空保留原密码":"输入网络密码",secret);
+        Runnable change=()->{
+            auto.setVisibility(sync.isChecked()?View.VISIBLE:View.GONE);manual.setVisibility(sync.isChecked()?View.GONE:View.VISIBLE);
+            extra.setVisibility(selected.getText().equals(options[0])?View.VISIBLE:View.GONE);
+            for(int i=0;i<buttons.getChildCount();i++){
+                TextView b=(TextView)buttons.getChildAt(i);
+                boolean on=b.getText().equals(selected.getText());b.setTextColor(on?Color.WHITE:ink);
+                b.setBackground(shape(on?accent:field,24));b.setSelected(on);
+            }
+        };
+        for(String option:options){
+            TextView b=text(option,13,ink,true);b.setGravity(Gravity.CENTER);b.setMinHeight(dp(46));
+            tap(b,()->{selected.setText(option);change.run();});
+            var lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);buttons.addView(b,lp);
+        }
         sync.setOnCheckedChangeListener((v,on)->change.run());change.run();
-        EditText pub=input(g,"网关公钥","pub","粘贴网关的 WireGuard 公钥",plain);
-        EditText id=input(g,"本机虚拟地址末段","id","2 至 254",InputType.TYPE_CLASS_NUMBER);
         body.addView(button("保存配置",()->{
-            boolean enabled=sync.isChecked();String h=value(host),addr=value(ip),k=value(pub),n=value(id),pass=password.getText().toString();
-            submit(()->net.save(enabled,h,addr,k,n,pass));
+            boolean enabled=sync.isChecked();String h=value(host),addr=value(ip),second=value(udp),mode=selected.getText().toString();
+            String pass=(enabled?code:password).getText().toString();
+            submit(()->net.save(enabled,h,addr,second,mode,pass));
         }));
     }
     String value(EditText e){return e.getText().toString().trim();}
@@ -384,7 +408,7 @@ public final class Main extends Activity {
         String version;
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
         catch(android.content.pm.PackageManager.NameNotFoundException e){version="—";}
-        row(about,"LinkNat 版本",version,null);row(about,"隧道协议","WireGuard · IPv4",null);
+        row(about,"LinkNat 版本",version,null);row(about,"隧道协议","EasyTier · IPv4",null);
         return about;
     }
     void about(){
@@ -395,7 +419,7 @@ public final class Main extends Activity {
         LinearLayout about=appInfo();
         row(about,"开源许可","",()->{
             try(var stream=getAssets().open("LICENSE.txt")){
-                var view=new ScrollView(this);TextView license=text("WireGuard Android Tunnel · AndroidX Collection\n\n"+new String(stream.readAllBytes(),StandardCharsets.UTF_8),13,Color.DKGRAY,false);
+                var view=new ScrollView(this);TextView license=text("EasyTier 2.7.1 · LGPL-3.0\nhttps://github.com/EasyTier/EasyTier/tree/v2.7.1\nJNI: qingkong9579/easytier-miuix @ d76cba0\n\n"+new String(stream.readAllBytes(),StandardCharsets.UTF_8),13,Color.DKGRAY,false);
                 pad(license,16,10);view.addView(license);new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert).setView(view).setPositiveButton("关闭",null).show();
             }catch(IOException ex){toast("无法读取许可");}
         });

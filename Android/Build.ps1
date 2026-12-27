@@ -3,11 +3,10 @@ $sdk='D:\Program Files\LinkNat-Build'
 $bt="$sdk\build\android-15"
 $android="$sdk\platform\android-35\android.jar"
 $work=(Resolve-Path "$PSScriptRoot\..\..").Path
-$out="$work\apk"
-[xml]$desktop=Get-Content "$PSScriptRoot\..\Desktop\LinkNat.csproj" -Raw
-$version=[version]$desktop.Project.PropertyGroup.Version
-$revision=0
-$code=($version.Major*10000+$version.Minor*100+$version.Build)*100+$revision
+$out="$work\apk-et"
+[xml]$desktop=Get-Content "$PSScriptRoot\..\Preview\LinkNat.csproj" -Raw
+$version=$desktop.Project.PropertyGroup.Version
+$code=1010000
 $apk="$work\..\outputs\LinkNat-$version-android.apk"
 function Run($tool,[string[]]$params){
     & $tool @params
@@ -17,16 +16,19 @@ foreach($dir in 'classes','res\drawable-nodpi','assets','payload\lib'){
     New-Item -Type Directory -Path "$out\$dir" -Force | Out-Null
 }
 Copy-Item "$PSScriptRoot\..\Desktop\Art\mark.png" "$out\res\drawable-nodpi\mark.png"
-Copy-Item "$work\Apache-2.0.txt" "$out\assets\LICENSE.txt"
-foreach($arch in 'arm64-v8a','armeabi-v7a','x86','x86_64'){
-    New-Item -Type Directory -Path "$out\payload\lib\$arch" -Force | Out-Null
-    Copy-Item "$work\tunnel\jni\$arch\libwg-go.so" "$out\payload\lib\$arch"
+Copy-Item "$work\EasyTier-LICENSE.txt" "$out\assets\LICENSE.txt"
+$lib="$work\libeasytier_android_jni.so"
+if(!(Test-Path $lib)){
+    Invoke-WebRequest 'https://api.github.com/repos/qingkong9579/easytier-miuix/contents/app/src/main/jniLibs/arm64-v8a/libeasytier_android_jni.so?ref=d76cba02f85df0ab29711e5cdf65842a893e702e' -Headers @{Accept='application/vnd.github.raw+json'} -OutFile $lib
 }
+if((Get-FileHash $lib).Hash -ne 'DB48456B3AAD71FF60A19C33DAD884AFEB00774731CBAA5E0602A15249AC3141'){throw 'JNI digest mismatch'}
+New-Item -Type Directory -Path "$out\payload\lib\arm64-v8a" -Force | Out-Null
+Copy-Item $lib "$out\payload\lib\arm64-v8a"
 Run "$bt\aapt2.exe" @('compile','--dir',"$out\res",'-o',"$out\res.zip")
 Run "$bt\aapt2.exe" @('link','-I',$android,'--manifest',"$PSScriptRoot\AndroidManifest.xml",'--version-name',"$version",'--version-code',"$code",'-A',"$out\assets",'--java',"$out\src",'-o',"$out\base.apk","$out\res.zip")
-Run javac @('-encoding','UTF-8','-source','17','-target','17','-classpath',"$android;$work\tunnel\classes.jar;$work\collection.jar",'-d',"$out\classes","$out\src\xyz\hlity\linknat\R.java","$PSScriptRoot\Network.java","$PSScriptRoot\Main.java")
+Run javac @('-encoding','UTF-8','-source','17','-target','17','-classpath',$android,'-d',"$out\classes","$out\src\xyz\hlity\linknat\R.java","$PSScriptRoot\Network.java","$PSScriptRoot\Main.java","$PSScriptRoot\LinkVpn.java","$PSScriptRoot\EasyTierJNI.java")
 Run jar @('cf',"$out\app.jar",'-C',"$out\classes",'.')
-Run java @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','33','--lib',$android,'--output',"$out\payload","$out\app.jar","$work\tunnel\classes.jar","$work\collection.jar")
+Run java @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','33','--lib',$android,'--output',"$out\payload","$out\app.jar")
 Run jar @('uf',"$out\base.apk",'-C',"$out\payload",'.')
 Run "$bt\zipalign.exe" @('-f','-P','16','4',"$out\base.apk","$out\aligned.apk")
 $key="$work\LinkNat-signing.p12"
