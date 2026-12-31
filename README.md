@@ -9,7 +9,7 @@
 | `LinkNat-Setup-1.1.0-x64.exe` | Windows x64 完整版，包含成员列表、诊断和延迟曲线 |
 | `LinkNatLite-Setup-1.1.0-x64.exe` | Windows x64 简洁版，独立安装 |
 | `LinkNat-1.1.0-android.apk` | Android 13+，ARM64 |
-| `LinkNat-Server-1.1.0.zip` | 可选的 Linux x86_64 地址服务和管理后台 |
+| `LinkNat-Server-1.1.0-r1.zip` | 可选的 Linux x86_64 地址服务和管理后台，单服务部署 |
 
 Windows 两版均为自包含安装程序，包含 .NET 桌面运行时、EasyTier、NATMap、Wintun 和 Packet.dll。安装到 `D:\Program Files`，需管理员权限。两版一次只运行一个。Android 内置原生库，首次连接需同意系统 VPN 授权。
 
@@ -31,4 +31,4 @@ Windows 两版均为自包含安装程序，包含 .NET 桌面运行时、EasyTi
 
 - Windows：.NET 8 SDK、Inno Setup 6、`../ChineseSimplified.isl`。准备 EasyTier 2.7.2 Windows x86_64 官方 ZIP 为 `../et-checked.zip`、NATMap Windows x64、Wintun 0.14.1 和相应许可证。用 7-Zip `e WinPcap_4_1_3.exe -aou -r Packet.dll` 解出官方 WinPcap 4.1.3 的 x64 `Packet_2.dll`，放到 `../wpc-files/`。核对 `Preview/Build.ps1` 中路径和哈希，运行 `./Preview/Build.ps1`、`./Preview/Build.ps1 -Lite`。
 - Android：JDK 17、Android SDK 35，按 `Android/Build.ps1` 调整路径，运行 `./Android/Build.ps1`。构建脚本校验固定版本的 ARM64 JNI 库，使用本机签名。原生库来源：[easytier-miuix](https://github.com/qingkong9579/easytier-miuix/tree/d76cba02f85df0ab29711e5cdf65842a893e702e)，[EasyTier 2.7.1 源码](https://github.com/EasyTier/EasyTier/tree/v2.7.1/easytier-contrib/easytier-android-jni)。
-- `Desktop`、`Trial.iss`、根目录 `Build.ps1` 和 `/v1/endpoint` 是旧版组件，不参与本版客户端构建。
+- `Desktop`、`Trial.iss` 和根目录 `Build.ps1` 是旧版组件，不参与本版客户端构建。服务端已移除 `/v1/endpoint`。

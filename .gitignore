@@ -28,13 +28,8 @@
 !/server/v2/*.html
 !/server/v2/*.service
 !/server/v2/*.sh
-!/server/directory.py
-!/server/linknat.service
-!/server/http.conf
-!/server/https.conf
+!/server/v2/nginx.conf
 !/server/reload-linknat
-!/server/deploy.sh
-!/server/README.md
 !/.gitattributes
 !/Preview/
 !/Preview/*.cs
