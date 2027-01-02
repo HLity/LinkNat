@@ -3,10 +3,9 @@ $sdk='D:\Program Files\LinkNat-Build'
 $bt="$sdk\build\android-15"
 $android="$sdk\platform\android-35\android.jar"
 $work=(Resolve-Path "$PSScriptRoot\..\..").Path
-$out="$work\apk-et"
-[xml]$desktop=Get-Content "$PSScriptRoot\..\Preview\LinkNat.csproj" -Raw
-$version=$desktop.Project.PropertyGroup.Version
-$code=1010000
+$out="$work\apk-et-140"
+$version='1.4.0'
+$code=1040000
 $apk="$work\..\outputs\LinkNat-$version-android.apk"
 function Run($tool,[string[]]$params){
     & $tool @params
@@ -26,7 +25,7 @@ New-Item -Type Directory -Path "$out\payload\lib\arm64-v8a" -Force | Out-Null
 Copy-Item $lib "$out\payload\lib\arm64-v8a"
 Run "$bt\aapt2.exe" @('compile','--dir',"$out\res",'-o',"$out\res.zip")
 Run "$bt\aapt2.exe" @('link','-I',$android,'--manifest',"$PSScriptRoot\AndroidManifest.xml",'--version-name',"$version",'--version-code',"$code",'-A',"$out\assets",'--java',"$out\src",'-o',"$out\base.apk","$out\res.zip")
-Run javac @('-encoding','UTF-8','-source','17','-target','17','-classpath',$android,'-d',"$out\classes","$out\src\xyz\hlity\linknat\R.java","$PSScriptRoot\Network.java","$PSScriptRoot\Main.java","$PSScriptRoot\LinkVpn.java","$PSScriptRoot\EasyTierJNI.java")
+Run javac @('-encoding','UTF-8','-source','17','-target','17','-classpath',$android,'-d',"$out\classes","$out\src\xyz\hlity\linknat\R.java","$PSScriptRoot\Network.java","$PSScriptRoot\Main.java","$PSScriptRoot\LinkVpn.java","$PSScriptRoot\SpeedServer.java","$PSScriptRoot\EasyTierJNI.java")
 Run jar @('cf',"$out\app.jar",'-C',"$out\classes",'.')
 Run java @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','33','--lib',$android,'--output',"$out\payload","$out\app.jar")
 Run jar @('uf',"$out\base.apk",'-C',"$out\payload",'.')

@@ -43,7 +43,7 @@ public partial class Shell {
             actions.IsEnabled=Editable();
             var info=new StackPanel();
             info.Children.Add(T(profile.Name,16,"Ink",true));
-            info.Children.Add(T(profile.Protocol+"   ·   "+(profile.Hosted?profile.Server:profile.Gateway?"监听 "+profile.Port:profile.Endpoint),13,"Muted"));
+            info.Children.Add(T(profile.ProtocolLabel+"   ·   "+(profile.Hosted?profile.Server:profile.Gateway?"监听 "+profile.Port:profile.Target),13,"Muted"));
             var item=Card(Columns(new double[]{1,0},info,actions));item.Margin=new Thickness(0,0,0,8);Body.Children.Add(item);
         }
         if(!Editable())Body.Children.Add(T("停止网络后可切换或编辑配置。",13,"Muted"));
@@ -72,7 +72,7 @@ public partial class Shell {
         var serverPanel=new StackPanel();form.Children.Add(serverPanel);
         var server=Field(serverPanel,"同步服务器域名",old?.Server??"",253);
         Caption("传输协议");
-        var protocol=new ComboBox{ItemsSource=new[]{"UDP+TCP","TCP","UDP"},SelectedItem=old?.Protocol??"UDP+TCP"};
+        var protocol=new ComboBox{ItemsSource=new[]{"自动（UDP + TCP）","TCP","UDP"},SelectedIndex=old==null||old.Dual?0:old.Protocol=="UDP"?2:1};
         form.Children.Add(protocol);
         var manual=new StackPanel();form.Children.Add(manual);
         var addr=Field(manual,host?"本地监听端口":"节点地址（双协议时填 TCP 地址）",host?(old?.Port??31880).ToString():old?.Endpoint??"",260);
@@ -84,29 +84,32 @@ public partial class Shell {
         void Layout(){
             serverPanel.Visibility=Hosted()?Visibility.Visible:Visibility.Collapsed;
             manual.Visibility=Hosted()?Visibility.Collapsed:Visibility.Visible;
-            extra.Visibility=!host&&protocol.SelectedIndex==0?Visibility.Visible:Visibility.Collapsed;
+            extra.Visibility=!host&&(protocol.SelectedIndex==0||old?.UdpEndpoint.Length>0)?Visibility.Visible:Visibility.Collapsed;
             label.Text=(Hosted()?"邀请码":"网络密码")+(old==null?"":"（留空不变）");
         }
         mode.SelectionChanged+=(_,_)=>{password.Clear();Layout();};
         protocol.SelectionChanged+=(_,_)=>Layout();Layout();
         void save(){
             var item=new Profile{Name=name.Text.Trim(),Device=device.Text.Trim(),Gateway=host,
-                Protocol=(string)protocol.SelectedItem,Credential=old?.Credential};
+                Protocol=protocol.SelectedIndex==0?"UDP+TCP":(string)protocol.SelectedItem,Credential=old?.Credential};
             if(host){
                 if(!int.TryParse(addr.Text,out int port))throw new Exception("请输入有效端口。");
                 item.Port=port;
             }else if(Hosted()){
                 item.Server=server.Text.Trim().ToLowerInvariant();
                 if(item.Server=="")throw new Exception("请填写服务器域名。");
-                if(old?.Server==item.Server)item.Node=old.Node;
+                if(old?.Server==item.Server){
+                    item.Node=old.Node;item.Preferences=old.Preferences;item.PreferenceRoom=old.PreferenceRoom;
+                }
                 else if(password.Password.Length==0)throw new Exception("请填写邀请码。");
             }else{
                 item.Endpoint=addr.Text.Trim();
-                if(item.Dual)item.UdpEndpoint=udp.Text.Trim();
+                if(extra.IsVisible)item.UdpEndpoint=udp.Text.Trim();
             }
             item.Validate();
             if(store.Profiles.Any(p=>p!=old&&p.Name==item.Name))throw new Exception("本机已有同名网络，请修改备注。");
             if(old==null||password.Password.Length>0)item.SetPassword(password.Password);
+            if(old!=null&&old.Server==item.Server&&old.Credential==item.Credential)item.Traffic=old.Traffic;
             if(old==null){store.Profiles.Add(item);store.Index=store.Profiles.Count-1;}
             else store.Profiles[store.Profiles.IndexOf(old)]=item;
         }
@@ -117,12 +120,6 @@ public partial class Shell {
         var row=Horizontal(cancel,ok);row.HorizontalAlignment=HorizontalAlignment.Right;row.Margin=new Thickness(0,15,0,0);
         form.Children.Add(row);
         if(dlg.ShowDialog()==true){store.Save();ShowPage(old==null?0:page);if(old==null)_=Toggle();}
-    }
-    void Logs(){
-        Commands.Children.Add(Btn("复制日志",()=>Copy(string.Join(Environment.NewLine,logs)),false,"\uE8C8"));
-        var panel=new StackPanel();
-        foreach(var text in logs){var item=T(text,13);item.TextWrapping=TextWrapping.Wrap;item.Margin=new Thickness(0,6,0,6);panel.Children.Add(item);}
-        Body.Children.Add(Card(panel));
     }
     void Settings(){
         SettingRow("\uE790","应用主题",Choice(new[]{"浅色","深色","系统"},store.ThemeMode,x=>store.ThemeMode=x));
@@ -150,88 +147,205 @@ public partial class Shell {
         if(App.Lite)SettingRow("\uE946","关于",Btn("版本与更新",()=>ShowPage(6)));
     }
     void About(){
-        Body.Children.Add(Card(Horizontal(Art("mark",36),T("    "+App.Brand+"   1.1.0",16,"Ink",true))));
+        Body.Children.Add(Card(Horizontal(Art("mark",36),T("    "+App.Brand+"   "+CurrentVersion,16,"Ink",true))));
         SettingRow("\uE774","网络核心",T("EasyTier 2.7.2  ·  IPv4",13,"Muted"));
-        SettingRow("\uE895","应用更新",Btn("检查更新",()=>_=Updates()));
-        foreach(var file in new[]{"EasyTier-LICENSE","NatMap-LICENSE","FluentIcons-LICENSE","Wintun-LICENSE","WinPcap-LICENSE","ThirdParty"})
-            SettingRow("\uE8A5",file.Split('-')[0],Btn("查看说明",()=>Open(Path.Combine(Store.Tools,file+".txt"))));
-    }
-    void Open(string url)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});
-    async Task Updates(){
-        try{
-            using var http=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(10)};
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("LinkNat/1.1.0");
-            using var doc=System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("https://api.github.com/repos/HLity/LinkNat/releases/latest"));
-            string tag=doc.RootElement.GetProperty("tag_name").GetString();
-            string notes=doc.RootElement.GetProperty("body").GetString()??"";
-            if(await Prompt("GitHub 最新正式版 "+tag,"当前：1.1.0\n\n"+notes,"打开下载页","关闭")==1)
-                Open("https://github.com/HLity/LinkNat/releases/latest");
-        }catch{Notify("检查更新失败，请稍后重试");}
+        UpdateControls();
     }
     TextBlock stateText,ipText;
+    FrameworkElement ProtocolButtons(string current,Action<string> select,bool preference=false){
+        var panel=Horizontal();
+        foreach(var option in new[]{"自动","TCP","UDP"}){
+            var button=Btn(option,()=>{if(option!=current)select(option);},option==current);
+            button.IsEnabled=!busy;
+            button.MinWidth=60;button.Padding=new Thickness(9,4,9,4);
+            button.Margin=new Thickness(4,0,0,0);
+            button.ToolTip=option=="自动"?"同时启用 UDP 和 TCP，由核心选路":preference?"优先使用 "+option+" 地址":"仅使用 "+option+" 连接节点";
+            panel.Children.Add(button);
+        }
+        return panel;
+    }
+    async Task SwitchProtocol(string selected,Peer peer=null){
+        if(busy||!Configured)return;
+        var profile=P;
+        bool restart=Active;
+        var room=tunnel.RoomId;
+        if(peer!=null&&(!restart||!profile.Dual||room==""))return;
+        if(restart){
+            string scope=peer==null?"本机切换为 "+selected:"与 "+peer.Name+" 的连接偏好改为 "+selected;
+            if(await Prompt("重启当前网络？",scope+"，所有连接会短暂中断。"+(peer==null?"":"双方偏好冲突或缺少对应映射时将回退。"),"切换并重连")!=1)return;
+            if(busy||profile!=P||!Active||room!=tunnel.RoomId)return;
+        }
+        var previous=profile.Protocol;
+        var preferences=profile.Preferences;
+        var previousRoom=profile.PreferenceRoom;
+        busy=true;
+        try{
+            if(peer==null)profile.Protocol=selected=="自动"?"UDP+TCP":selected;
+            else{
+                profile.Preferences=previousRoom==room?new(preferences):new();
+                profile.PreferenceRoom=room;
+                if(selected=="自动")profile.Preferences.Remove(peer.Id);
+                else profile.Preferences[peer.Id]=selected;
+            }
+            profile.Validate();
+            if(restart){
+                ResetMeter();
+                session=new();
+                generation++;history.Clear();last=default;send=receive="—";
+                profile.Peers.Clear();profile.Id=0;
+                tunnel.Stop();ShowPage(page);
+                await tunnel.Start(profile);
+            }
+            store.Save();
+            Log((peer==null?"本机协议":peer.Address+" 协议偏好")+" · "+selected);
+        }catch(Exception ex){
+            profile.Protocol=previous;profile.Preferences=preferences;profile.PreferenceRoom=previousRoom;
+            if(restart){
+                try{tunnel.Stop();await tunnel.Start(profile);Log("已恢复原协议");}
+                catch(Exception restore){Error(new IOException("切换和恢复均失败："+restore.Message));return;}
+            }
+            Error(ex);
+        }finally{busy=false;ShowPage(page);}
+    }
     void Members(){
         if(!Configured){Profiles();return;}
-        rows=new StackPanel();Body.Children.Add(Card(rows));RefreshPeers();
+        rows=new StackPanel();Body.Children.Add(Card(rows,4));RefreshPeers();
     }
     void RefreshPeers(){
         rows.Children.Clear();
-        void Row(string name,string ip,string path,string delay){
+        void Row(string name,string ip,string path,string delay,Peer peer=null){
             var copy=IconButton("\uE8C8","复制虚拟地址",()=>Copy(ip));copy.IsEnabled=ip!="—";
-            var line=Columns(new double[]{1.1,1,1,.7,0},T(name,14,"Ink",true),T(ip,13),T(path,13,"Muted"),T(delay,13,"Muted"),copy);
-            line.Margin=new Thickness(14,5,8,5);rows.Children.Add(line);
+            var tools=Horizontal();
+            if(page==2&&peer!=null){
+                var expand=IconButton(expanded==MemberKey(peer)?"\uE70E":"\uE70D","通道详情与测速",()=>Expand(peer));
+                tools.Children.Add(expand);
+            }
+            if(page==2&&P.Hosted&&P.Dual&&tunnel.RoomId!=""){
+                if(peer==null)tools.Children.Add(T("协议偏好",12,"Muted"));
+                else{
+                    var current=P.PreferenceRoom==tunnel.RoomId?P.Preferences.GetValueOrDefault(peer.Id,"自动"):"自动";
+                    var pick=Btn(current,()=>ChoosePeer(peer,current));pick.Width=68;pick.ToolTip="修改与此成员的直连协议偏好";
+                    tools.Children.Add(pick);
+                }
+                tools.Width=110;
+            }
+            var row=new StackPanel{Margin=new Thickness(14,5,12,5)};
+            var title=T(name,14,"Ink",true);title.ToolTip=name;
+            var address=Horizontal(T(ip,13),copy);address.Margin=new Thickness(6,0,12,0);
+            row.Children.Add(Columns(new double[]{1,0,1,.7,0},title,address,T(path,13,"Muted"),T(delay,13,"Muted"),tools));
+            if(peer!=null){
+                row.Children.Add(UsageLine(session.Totals.GetValueOrDefault(MemberKey(peer)),false));
+                if(page==2){
+                    title.Cursor=System.Windows.Input.Cursors.Hand;
+                    title.MouseLeftButtonUp+=(_,_)=>Expand(peer);
+                }
+            }
+            rows.Children.Add(row);
+            if(page==2&&peer!=null&&expanded==MemberKey(peer))ShowMeter(peer);
         }
         Row(P.Device,P.Address,"本机",Active?"运行中":"未启动");
-        foreach(var peer in P.Peers.OrderBy(x=>x.Id))Row(peer.Name,peer.Address,peer.Route,store.Probe&&peer.Delay>=0?peer.Delay+" ms":"—");
+        foreach(var peer in P.Peers.OrderBy(x=>x.Id))Row(peer.Name,peer.Address,peer.Route,store.Probe&&peer.Delay>=0?peer.Delay+" ms":"—",peer);
         if(page==0)memberState.Text=P.Peers.Count+" 位远端成员";
     }
+    void ChoosePeer(Peer peer,string current){
+        var dlg=Dialog("直连协议偏好",out var form);
+        form.Children.Add(T(peer.Name+" · "+peer.Address,14,"Muted"));
+        string selected=current;
+        var options=ProtocolButtons(current,x=>{selected=x;dlg.DialogResult=true;},true);
+        options.Margin=new Thickness(0,18,0,0);form.Children.Add(options);
+        if(dlg.ShowDialog()==true)_=SwitchProtocol(selected,peer);
+    }
     void Diagnostics(){
-        SettingRow("\uE968","虚拟网卡",T(Tunnel.Adapter()?.Name??"未启动"));
-        SettingRow("\uE774","节点地址",T(Endpoint==""?"—":Endpoint));
+        AdapterControls();
+        if(!Configured)return;
+        address=T("");copyEndpoint=IconButton("\uE8C8","复制节点地址",()=>Copy(P.Dual?TcpAddress:Endpoint));
+        if(P.Hosted)SettingRow("\uE72E","地址同步",syncLabel=T("",13,"Link"));
+        var kind=P.Listen?"公网映射":"节点地址";
+        SettingRow("\uE774",(P.Dual?"TCP ":"")+kind,Horizontal(address,copyEndpoint));
+        if(P.Dual){
+            udpAddress=T("");copyUdp=IconButton("\uE8C8","复制 UDP 地址",()=>Copy(UdpAddress));
+            SettingRow("\uE774","UDP "+kind,Horizontal(udpAddress,copyUdp));
+        }
+        UpdateAddresses();
+        online=string.Join(",",P.Peers.Select(m=>m.Id).Order());
         Section("成员连通性");
         foreach(var m in P.Peers){
             var result=T("等待检测",13,"Muted");
-            var test=Btn("检测",async ()=>{
-                try{using var ping=new Ping();var r=await ping.SendPingAsync(m.Address,1500);
-                    result.Text=r.Status==IPStatus.Success?r.RoundtripTime+" ms   ":"无响应   ";}
-                catch{result.Text="检测失败   ";}
-            });
+            var test=Btn("检测",()=>{});
+            test.Click+=async (_,_)=>await ProbeMember(m,result,test);
+            result.Margin=new Thickness(0,0,12,0);
             SettingRow("\uE9D9",m.Address,Horizontal(result,test));
         }
         if(P.Peers.Count==0)Body.Children.Add(Card(T("暂无在线成员",13,"Muted")));
+        Section("历史成员 · 累计流量");
+        past=new StackPanel();Body.Children.Add(Card(past,12));RefreshPast();
+    }
+    async Task ProbeMember(Peer member,TextBlock result,Button button){
+        const int count=10;
+        var current=generation;
+        if(!result.IsLoaded||!Active||busy)return;
+        button.IsEnabled=false;
+        var times=new List<long>();
+        int errors=0;
+        try{
+            using var ping=new Ping();
+            for(int i=1;i<=count;i++){
+                if(!result.IsLoaded||current!=generation||!Active)return;
+                result.Text=$"检测中 {i}/{count}";
+                try{
+                    var reply=await ping.SendPingAsync(member.Address,1200);
+                    if(reply.Status==IPStatus.Success)times.Add(reply.RoundtripTime);
+                }catch(PingException){errors++;}
+                if(i<count)await Task.Delay(350);
+            }
+            result.Text=errors==count?"检测失败":times.Count==0?"无响应 · 0/10":
+                $"平均 {times.Average():0.#} ms · {times.Min()}–{times.Max()} ms\n收到 {times.Count}/{count} · 未响应 {(count-times.Count)*100}%";
+        }catch(Exception e){Log(e.Message);result.Text="检测失败";}
+        finally{button.IsEnabled=true;}
     }
     int generation;
     async Task Toggle(){
         if(busy||!Configured)return;
         busy=true;generation++;history.Clear();last=default;send=receive="—";
+        ResetMeter();
         P.Peers.Clear();P.Id=0;ShowPage(page);
         try{
-            if(Active){tunnel.Stop();Log("网络已停止");}
-            else{await tunnel.Start(P);Log(P.Name+" · "+P.Protocol+" 网络已启动");}
+            session=new();
+            if(Active){tunnel.Stop();store.Save();Log("网络已停止");}
+            else{await Task.Run(adapter.Dispose);await tunnel.Start(P);Log(P.Name+" · "+P.Protocol+" 网络已启动");}
         }catch(Exception ex){Error(ex);}
         finally{busy=false;ShowPage(page);}
     }
     string send="—",receive="—";
     static string Speed(double n)=>n>=1048576?$"{n/1048576:F1} MB/s":$"{Math.Max(0,n)/1024:F1} KB/s";
     void UpdateReadings(){
-        if(page==2&&Configured){RefreshPeers();return;}
+        if(page==3&&Configured){
+            if(online!=string.Join(",",P.Peers.Select(m=>m.Id).Order()))ShowPage(3);
+            else{UpdateAddresses();RefreshPast();}
+            return;
+        }
+        if(page==2&&Configured){
+            if(System.Windows.Input.Mouse.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)RefreshPeers();
+            return;
+        }
         if(page!=0||!Configured)return;
         stateText.Text=P.Protocol+"  ·  "+(busy?"处理中":!Active?"未启动":P.Peers.Count>0?"已连接":P.Gateway?"等待成员":"正在连接");
         stateText.Foreground=B(Active&&P.Peers.Count>0?"Good":"Muted");
         ipText.Text=P.Address;
+        up.Text=send;down.Text=receive;
+        chartNote.Text="成员延迟";RefreshPeers();if(!App.Lite)Draw();
+    }
+    void UpdateAddresses(){
         address.MaxWidth=App.Lite?250:330;
         var first=P.Dual?TcpAddress:Endpoint;
-        address.Text=first!=""?first:Active?"未获取映射 · 本地端口 "+P.Port:"—";
+        address.Text=first!=""?first:Active?"等待有效映射 · 每 15 秒重试":"—";
         address.ToolTip=address.Text;copyEndpoint.IsEnabled=first!="";
         if(P.Dual){
             udpAddress.MaxWidth=address.MaxWidth;
-            udpAddress.Text=UdpAddress!=""?UdpAddress:Active?"未获取映射":"—";
+            udpAddress.Text=UdpAddress!=""?UdpAddress:Active?"等待有效映射 · 每 15 秒重试":"—";
             udpAddress.ToolTip=udpAddress.Text;copyUdp.IsEnabled=UdpAddress!="";
         }
         if(P.Hosted)syncLabel.Text=Active?tunnel.SyncState:P.Server;
-        up.Text=send;down.Text=receive;
-        var values=P.Peers.Where(x=>x.Delay>=0).Select(x=>x.Delay).ToArray();
-        delay.Text=store.Probe&&values.Length>0?$"{values.Average():F0} ms":"—";
-        chartNote.Text="成员延迟";RefreshPeers();if(!App.Lite)Draw();
     }
     async Task Sample(){
         if(sampling||busy||!Active)return;
@@ -242,6 +356,13 @@ public partial class Shell {
             if(current!=generation)return;
             if(P.Peers.Count!=peers.Count)Log("远端成员数："+peers.Count);
             P.Id=id;P.Peers=peers;
+            tunnel.UpdateSpeed(id,peers);
+            if(expanded!=null&&!peers.Any(m=>MemberKey(m)==expanded))ResetMeter();
+            session.Sample(P,tunnel.RoomId);
+            if(peers.Count>0&&(DateTime.UtcNow-saved).TotalSeconds>=15){
+                saved=DateTime.UtcNow;
+                try{store.Save();}catch(Exception ex){Log(ex.Message);Notify("流量记录保存失败");}
+            }
             foreach(var key in history.Keys.Where(k=>!peers.Any(m=>m.Id==k)).ToArray())history.Remove(key);
             if(store.Probe&&!App.Lite)foreach(var peer in peers){
                 if(!history.TryGetValue(peer.Id,out var series))history[peer.Id]=series=new();

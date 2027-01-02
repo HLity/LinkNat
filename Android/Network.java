@@ -25,7 +25,20 @@ final class Network {
     final SecretKey vault;
     volatile boolean up,busy,starting,stopping;
     volatile LinkVpn service;
-    volatile String address="",issue="",summary="";
+    volatile String address="",issue="",summary="",localEndpoint="";
+    volatile String waitingReason="";
+    volatile Map<String,String> online=Collections.emptyMap();
+    volatile SpeedServer speed;
+    synchronized void stopSpeed(){
+        if(speed!=null)speed.close();
+        speed=null;
+    }
+    synchronized void ensureSpeed(){
+        if(!up||stopping||address.isEmpty()||speed!=null&&speed.running())return;
+        stopSpeed();
+        speed=new SpeedServer();
+        speed.start(address,peer->online.containsKey(peer));
+    }
     volatile int members;
     Network(Context app) throws Exception {
         ctx=app;
@@ -44,32 +57,55 @@ final class Network {
         return Base64.getEncoder().encodeToString(c.getIV())+":"+Base64.getEncoder().encodeToString(c.doFinal(text.getBytes(UTF_8)));
     }
     String open() throws Exception {
-        String[] s=prefs.getString("credential2","").split(":");
+        String[] s=prefs.getString(creating()?"roomCredential":"credential2","").split(":");
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE,vault,new GCMParameterSpec(128,Base64.getDecoder().decode(s[0])));
         return new String(c.doFinal(Base64.getDecoder().decode(s[1])),UTF_8);
     }
-    boolean hosted(){return prefs.getBoolean("hosted",true);}
+    boolean creating(){return prefs.getBoolean("create",false);}
+    boolean hosted(){return !creating()&&prefs.getBoolean("hosted",true);}
+    String port(){return prefs.getString("port","31880");}
     String mode(){return prefs.getString("mode","UDP+TCP");}
+    String device(){
+        String node=prefs.getString("node","");
+        return prefs.getString("device",node.length()>=6?"Android-"+node.substring(0,6):"Android");
+    }
+    static String checkName(String name)throws IOException{
+        if(name.isBlank()||name.length()>32||name.chars().anyMatch(Character::isISOControl))
+            throw new IOException("设备名称需为 1 至 32 个字符，不能含控制字符");
+        return name;
+    }
     String server(){return prefs.getString("directory","");}
-    String endpoint(){return hosted()?server():prefs.getString("primary","");}
-    boolean configured(){return prefs.contains("credential2");}
+    String endpoint(){return hosted()?server():mode().equals("UDP")?udpEndpoint():prefs.getString("primary","");}
+    String udpEndpoint(){
+        String udp=prefs.getString("secondary","");
+        if(mode().equals("UDP")&&!prefs.contains("separateUdp"))udp="";
+        return udp.isEmpty()?prefs.getString("primary",""):udp;
+    }
+    boolean configured(){return prefs.contains(creating()?"roomCredential":"credential2");}
     static String valid(String ep) throws IOException {
         if(!ep.matches("[a-zA-Z0-9.-]{1,253}:[0-9]{1,5}"))throw new IOException("地址格式应为 IPv4 或域名:端口");
         int port=Integer.parseInt(ep.substring(ep.indexOf(':')+1));
         if(port<1||port>65535)throw new IOException("端口范围为 1 至 65535");
         return ep;
     }
-    void save(boolean sync,String host,String primary,String udp,String mode,String pass) throws Exception {
+    void save(boolean create,boolean sync,String host,String primary,String udp,String mode,String pass,String port,String name) throws Exception {
+        checkName(name);
+        sync=!create&&sync;
         host=host.toLowerCase(Locale.ROOT).replaceFirst("^https://","").replaceFirst("/+$","");
-        if(sync){
+        if(create){
+            if(!port.matches("[0-9]{4,5}")||Integer.parseInt(port)<1024||Integer.parseInt(port)>65535)
+                throw new IOException("监听端口范围为 1024 至 65535");
+            port=Integer.toString(Integer.parseInt(port));
+        }else if(sync){
             if(!host.matches("[a-z0-9.-]+\\.[a-z]{2,63}")||host.length()>253)throw new IOException("请填写同步服务器域名");
         }else{
-            valid(primary);
-            if(mode.equals("UDP+TCP")&&!udp.isEmpty())valid(udp);
+            if(mode.contains("TCP"))valid(primary);
+            if(mode.contains("UDP"))valid(udp.isEmpty()?primary:udp);
         }
-        boolean same=hosted()==sync&&(!sync||host.equals(server()));
-        String credential=same?prefs.getString("credential2",""):"";
+        boolean same=create||prefs.getBoolean("hosted",true)==sync&&(!sync||host.equals(server()));
+        String slot=create?"roomCredential":"credential2";
+        String credential=same?prefs.getString(slot,""):"";
         if(!pass.isEmpty()){
             if(sync)credential=seal(pass);
             else{
@@ -83,8 +119,10 @@ final class Network {
             }
         }
         if(credential.isEmpty())throw new IOException(sync?"请填写邀请码":"请填写网络密码");
-        if(!prefs.edit().putBoolean("hosted",sync).putString("directory",host).putString("primary",primary)
-            .putString("secondary",udp).putString("mode",mode).putString("credential2",credential)
+        var edit=prefs.edit().putBoolean("create",create).putString("device",name);
+        if(create)edit.putString("port",port);
+        else edit.putBoolean("hosted",sync).putString("directory",host).putString("primary",primary).putString("secondary",udp).putBoolean("separateUdp",true);
+        if(!edit.putString("mode",mode).putString(slot,credential)
             .putString("node",prefs.getString("node",UUID.randomUUID().toString().replace("-",""))).commit())
             throw new IOException("配置保存失败");
     }
@@ -103,10 +141,26 @@ final class Network {
             }
         }finally{conn.disconnect();}
     }
+    static boolean publicNode(String url){
+        if(!url.matches("(tcp|udp)://([0-9]{1,3}\\.){3}[0-9]{1,3}:[0-9]{1,5}"))return false;
+        String[] parts=url.substring(6).split("[.:]");
+        int[] b=new int[5];
+        for(int i=0;i<5;i++){
+            b[i]=Integer.parseInt(parts[i]);
+            if(!Integer.toString(b[i]).equals(parts[i])||b[i]>(i==4?65535:255))return false;
+        }
+        int a=b[0],s=b[1],t=b[2];
+        return b[4]>0&&a>0&&a<224&&a!=10&&a!=127&&!(a==100&&s>=64&&s<=127)
+            &&!(a==169&&s==254)&&!(a==172&&s>=16&&s<=31)
+            &&!(a==192&&(s==168||s==0&&(t==0||t==2)||s==88&&t==99))
+            &&!(a==198&&(s==18||s==19||s==51&&t==100))&&!(a==203&&s==0&&t==113);
+    }
     String config() throws Exception {
         String key,ip;
         TreeSet<String> urls=new TreeSet<>();
-        if(hosted()){
+        if(creating()){
+            key=open();ip="ipv4 = \"10.78.0.1/24\"";
+        }else if(hosted()){
             JSONObject room=fetch();
             key=room.getString("key");
             int id=room.getInt("id");
@@ -114,25 +168,36 @@ final class Network {
             ip="ipv4 = \"10.78.0."+id+"/24\"";
             JSONArray peers=room.getJSONArray("peers");
             for(int i=0;i<peers.length();i++){
-                String url=peers.getString(i);
-                if(!url.matches("(tcp|udp)://[0-9.]+:[0-9]+"))throw new IOException("成员地址无效");
+                String url=peers.optString(i);
+                if(!publicNode(url))continue;
                 if(mode().contains(url.substring(0,3).toUpperCase(Locale.ROOT)))
                     urls.add(url.substring(0,6)+valid(url.substring(6)));
             }
         }else{
             key=open();ip="dhcp = \"10.78.0.0/24\"";
-            String second=prefs.getString("secondary","");
             if(mode().contains("TCP"))urls.add("tcp://"+valid(endpoint()));
-            if(mode().contains("UDP"))urls.add("udp://"+valid(mode().equals("UDP")||second.isEmpty()?endpoint():second));
+            if(mode().contains("UDP"))urls.add("udp://"+valid(udpEndpoint()));
         }
-        return toml(mode(),prefs.getString("node","").substring(0,6),ip,key,urls);
+        boolean udp=urls.stream().anyMatch(s->s.startsWith("udp://"));
+        boolean tcp=urls.stream().anyMatch(s->s.startsWith("tcp://"));
+        waitingReason=creating()?"":urls.isEmpty()?"等待有效的成员地址，每 15 秒重试":
+            "已获取 "+(udp&&tcp?"UDP 和 TCP":udp?"UDP":"TCP")+" 地址，尚未建立连接";
+        return toml(mode(),checkName(device()),ip,key,urls,creating()?Integer.parseInt(port()):0);
     }
-    static String toml(String mode,String node,String ip,String key,Set<String> urls){
-        StringBuilder t=new StringBuilder("instance_name = \"LinkNat\"\nhostname = \"Android-"+node
-            +"\"\n"+ip+"\nlisteners = []\n[network_identity]\nnetwork_name = \"LinkNat-1\"\nnetwork_secret = \""+key+"\"\n");
-        for(String url:urls)t.append("[[peer]]\nuri = \"").append(url).append("\"\n");
-        return t+"[flags]\nno_tun = true\nenable_ipv6 = false\nbind_device = false\nprivate_mode = true\nenable_encryption = true\n"
-            +"default_protocol = \""+(mode.equals("UDP")?"udp":"tcp")+"\"\ndisable_sym_hole_punching = true\n"
+    static String toml(String mode,String node,String ip,String key,Set<String> urls,int port){
+        StringJoiner listeners=new StringJoiner(", ");
+        if(port>0){
+            if(mode.contains("TCP"))listeners.add("\"tcp://0.0.0.0:"+port+"\"");
+            if(mode.contains("UDP"))listeners.add("\"udp://0.0.0.0:"+port+"\"");
+        }
+        StringBuilder t=new StringBuilder("instance_name = \"LinkNat\"\nhostname = \""+node.replace("\\","\\\\").replace("\"","\\\"")
+            +"\"\n"+ip+"\nlisteners = ["+listeners+"]\n[network_identity]\nnetwork_name = \"LinkNat-1\"\nnetwork_secret = \""+key+"\"\n");
+        for(String scheme:new String[]{"udp://","tcp://"})for(String url:urls)
+            if(url.startsWith(scheme))t.append("[[peer]]\nuri = \"").append(url).append("\"\n");
+        // LinkVpn supplies the Android TUN fd. Proxy-only mode rewrites inbound
+        // virtual destinations to localhost and loses the original peer address.
+        return t+"[flags]\nno_tun = false\nenable_ipv6 = false\nbind_device = false\nprivate_mode = true\nenable_encryption = true\n"
+            +"default_protocol = \""+(mode.contains("UDP")?"udp":"tcp")+"\"\ndisable_sym_hole_punching = true\n"
             +"disable_tcp_hole_punching = "+mode.equals("UDP")+"\ndisable_udp_hole_punching = "+mode.equals("TCP")+"\n";
     }
     synchronized void connect(){

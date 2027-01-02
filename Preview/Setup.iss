@@ -12,8 +12,8 @@
 [Setup]
 AppId={#Identity}
 AppName={#Product}
-AppVersion=1.1.0
-AppVerName={#Product} 1.1.0
+AppVersion=1.4.0
+AppVerName={#Product} 1.4.0
 DefaultDirName=D:\Program Files\{#Product}
 DisableDirPage=yes
 UsePreviousAppDir=yes
@@ -23,27 +23,56 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
 OutputDir=..\..\..\outputs
-OutputBaseFilename={#Binary}-Setup-1.1.0-x64
+OutputBaseFilename={#Binary}-Setup-1.4.0-x64
 SetupIconFile=N.ico
 UninstallDisplayIcon={app}\{#Binary}.exe
 WizardStyle=modern
-Compression=lzma2/fast
+Compression=lzma2/ultra64
 SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
-AppMutex=Local\LinkNat_Preview_01,Local\LinkNat_Test_01
 [Languages]
 Name: "zh"; MessagesFile: "..\..\ChineseSimplified.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 [Files]
-Source: "..\..\{#Binary}-publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "Data\*,*.pdb"
+Source: "ExitForSetup.ps1"; Flags: dontcopy
+Source: "..\..\{#Binary}-fdd-publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "Data\*,*.pdb"
+[InstallDelete]
+Type: files; Name: "{app}\hostfxr.dll"
+Type: files; Name: "{app}\hostpolicy.dll"
+Type: files; Name: "{app}\coreclr.dll"
 [Icons]
 Name: "{group}\{#Product}"; Filename: "{app}\{#Binary}.exe"
 Name: "{autodesktop}\{#Product}"; Filename: "{app}\{#Binary}.exe"; Tasks: desktopicon
 [Run]
 Filename: "{app}\{#Binary}.exe"; Description: "{cm:LaunchProgram,{#Product}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 [Code]
+function InitializeSetup(): Boolean;
+var
+  Base: String;
+  Entry: TFindRec;
+  Status: Integer;
+begin
+  Result := False;
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64', 'InstallLocation', Base) then
+    Base := ExpandConstant('{pf64}\dotnet');
+  Base := AddBackslash(Base) + 'shared\Microsoft.WindowsDesktop.App\';
+  if FindFirst(Base + '8.0.*', Entry) then begin
+    try
+      repeat
+        if FileExists(Base + Entry.Name + '\PresentationFramework.dll') and (Pos('-', Entry.Name) = 0) then begin
+          Result := True;
+          exit;
+        end;
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  if MsgBox('需要 Microsoft .NET 8 桌面运行时 (x64)。是否打开微软官网下载？安装运行时后请重新运行安装程序。', mbConfirmation, MB_YESNO) = IDYES then
+    ShellExec('open', 'https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0', '', '', SW_SHOWNORMAL, ewNoWait, Status);
+end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Folder: String;
@@ -53,6 +82,17 @@ begin
   if CompareText(Folder, 'D:\Program Files\{#Product}') <> 0 then begin
     Result := 'Please use D:\Program Files\{#Product}.';
     exit;
+  end;
+  if CheckForMutexes('Local\LinkNat_Preview_01,Local\LinkNat_Test_01') then begin
+    Result := 'LinkNat 仍在运行，安装已暂停。';
+    if WizardSilent then exit;
+    if MsgBox('安装将断开当前网络并退出 LinkNat。旧版本将被结束，未保存的修改可能丢失。是否继续？', mbConfirmation, MB_OKCANCEL) <> IDOK then exit;
+    ExtractTemporaryFile('ExitForSetup.ps1');
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\ExitForSetup.ps1') + '"',
+        '', SW_HIDE, ewWaitUntilTerminated, Status) or (Status <> 0) then exit;
+    if CheckForMutexes('Local\LinkNat_Preview_01,Local\LinkNat_Test_01') then exit;
+    Result := '';
   end;
   if DirExists(Folder) then begin
     if not FileExists(Folder + '\{#Binary}.exe') and not FileExists(Folder + '\Data\networks.json') and not FileExists(Folder + '\Data\{#Config}') then begin

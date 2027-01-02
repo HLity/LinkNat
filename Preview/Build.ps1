@@ -2,14 +2,14 @@ param([switch]$Lite)
 $ErrorActionPreference='Stop'
 $work=(Resolve-Path "$PSScriptRoot\..\..").Path
 $name=if($Lite){'LinkNatLite'}else{'LinkNat'}
-$dest="$work\$name-publish"
+$dest="$work\$name-fdd-publish"
 $tools="$dest\Tools"
 $archive="$work\et-checked.zip"
 $nat='D:\0Nat\natmap-win-x64.exe'
 if((Get-FileHash $archive).Hash -ne 'db80fa6721df18cd2a11df9a9ee5061fc39d6ce2ffca005f213eb2b5d9c8bc95'){throw 'EasyTier digest'}
 if((Get-FileHash $nat).Hash -ne 'FBAAC52EF2FD90A21B1FEFE025921BDCF861D902926ADDB7FFACA98EA71B0702'){throw 'NATMap digest'}
 if(Test-Path "$dest\Data"){throw 'Use a clean publish directory'}
-dotnet publish $PSScriptRoot -c Release -r win-x64 --self-contained true "-p:Lite=$($Lite.IsPresent)" -p:DebugType=None -p:NuGetAudit=false -o $dest
+dotnet publish $PSScriptRoot -c Release -r win-x64 --self-contained false "-p:Lite=$($Lite.IsPresent)" -p:SatelliteResourceLanguages=zh-Hans -p:DebugType=None -p:NuGetAudit=false -o $dest
 if($LASTEXITCODE){throw 'publish'}
 New-Item -ItemType Directory -Force $tools | Out-Null
 Expand-Archive $archive "$work\$name-deps" -Force

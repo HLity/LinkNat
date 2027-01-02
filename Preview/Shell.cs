@@ -34,13 +34,19 @@ public class App : Application {
         try {
             var app=new App();
             app.DispatcherUnhandledException+=(_,e)=>{MessageBox.Show(e.Exception.Message,"LinkNat");e.Handled=true;};
-            app.Run(new Shell(args));
+            var shell=new Shell(args);
+            app.Run(shell);
+            if(shell.Installer!=null){
+                mutex.ReleaseMutex();
+                mutex.Dispose();
+                Process.Start(new ProcessStartInfo(shell.Installer,"/SP- /SILENT /NORESTART"){UseShellExecute=false});
+            }
         } catch(Exception ex) {MessageBox.Show(ex.GetBaseException().Message,"LinkNat");}
     }
 }
 
 public partial class Shell : Window {
-    readonly Store store=Store.Load();
+    readonly Store store;
     Profile P=>store.Current();
     readonly Tunnel tunnel=new();
     readonly Forms.NotifyIcon tray=new();
@@ -56,7 +62,7 @@ public partial class Shell : Window {
     bool busy,sampling;
     long rx,tx;
     DateTime last;
-    TextBlock address,down,up,delay,chartNote,memberState;
+    TextBlock address,down,up,chartNote,memberState;
     Canvas chart;
     StackPanel rows;
     Button copyEndpoint;
@@ -65,7 +71,7 @@ public partial class Shell : Window {
     Button copyUdp;
     string TcpAddress=>P.Listen?tunnel.Tcp:P.Endpoint;
     string UdpAddress=>P.Listen?tunnel.Udp:P.Udp;
-    string Endpoint=>P.Listen?tunnel.Endpoint:P.Dual?"TCP "+TcpAddress+"\nUDP "+UdpAddress:P.Endpoint;
+    string Endpoint=>P.Listen?tunnel.Endpoint:P.Dual?"TCP "+TcpAddress+"\nUDP "+UdpAddress:P.Target;
     static readonly Brush Clear=Brushes.Transparent;
     Brush B(string id)=>(Brush)Resources[id];
     static SolidColorBrush Hex(string h)=>new((Color)ColorConverter.ConvertFromString(h));
@@ -88,6 +94,13 @@ public partial class Shell : Window {
         if(IsSourceInitialized())ApplyGlass();
     }
     public Shell(string[] args) {
+#if DEBUG
+        if(args.Contains("--preview-check")&&args.Contains("--offline-check")){
+            store=new Store();
+            Directory.CreateDirectory(Store.Data);
+        }else
+#endif
+        store=Store.Load();
         InitializeComponent();
         Title=App.Brand;
         if(App.Lite){MinWidth=540;Width=580;Height=570;}
@@ -111,8 +124,20 @@ public partial class Shell : Window {
         InitTray();
         EventManager.RegisterClassHandler(typeof(Window),System.Windows.Input.Keyboard.PreviewKeyUpEvent,new System.Windows.Input.KeyEventHandler(CaptureKey),true);
         Closing+=OnClose;
+        Closed+=(_,_)=>Installer=requestedInstaller;
         toastTimer.Tick+=(_,_)=>{Toast.Visibility=Visibility.Collapsed;toastTimer.Stop();};
-        timer.Tick+=async (_,_)=>await Sample();
+        var quit=preview?null:new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\LinkNat_InstallExit_01");
+        Closed+=(_,_)=>quit?.Dispose();
+        bool installing=false;
+        timer.Tick+=async (_,_)=>{
+            if(installing||quit?.WaitOne(0)==true){
+                installing=true;
+                if(pending!=null){pending.TrySetResult(0);return;}
+                if(!busy){confirmedExit=true;Close();}
+                return;
+            }
+            await Sample();
+        };
         Log(Configured?"已载入网络："+P.Name:"尚未配置网络");
         ShowPage(0);
         timer.Start();
@@ -212,7 +237,6 @@ public partial class Shell : Window {
             case 1: Profiles();break;
             case 2: Members();break;
             case 3: Diagnostics();break;
-            case 4: Logs();break;
             case 5: Settings();break;
             case 6: About();break;
         }
@@ -238,6 +262,7 @@ public partial class Shell : Window {
         });
         fold.HorizontalAlignment=HorizontalAlignment.Left;fold.Width=44;fold.Margin=new Thickness(0,0,0,6);NavItems.Children.Add(fold);
         for(int j=0;j<titles.Length;j++){
+            if(j==4)continue;
             int i=j;
             var nav=Btn("",()=>ShowPage(i));nav.Background=i==page?B("Nav"):Clear;nav.BorderBrush=Clear;
             nav.Height=40;nav.HorizontalContentAlignment=HorizontalAlignment.Left;nav.Padding=new Thickness(0);
@@ -263,20 +288,12 @@ public partial class Shell : Window {
         var change=Btn("切换网络",()=>ShowPage(1));change.Margin=new Thickness(0,0,8,0);
         Body.Children.Add(Card(Columns(new double[]{1,0,0},Horizontal(logo,info),change,run)));
         var ip=ipText=T(P.Address);var own=Horizontal(ip,IconButton("\uE8C8","复制虚拟地址",()=>{if(P.Id>0)Copy(P.Address);}));
-        address=T("");copyEndpoint=IconButton("\uE8C8","复制节点地址",()=>Copy(P.Dual?TcpAddress:Endpoint));
-        var right=Horizontal(address,copyEndpoint);
         SettingRow("\uE968","虚拟地址",own);
-        if(P.Hosted)SettingRow("\uE72E","地址同步",syncLabel=T("",13,"Link"));
-        var kind=P.Listen?"公网映射":"节点地址";
-        SettingRow("\uE774",(P.Dual?"TCP ":"")+kind,right);
-        if(P.Dual){
-            udpAddress=T("");copyUdp=IconButton("\uE8C8","复制 UDP 地址",()=>Copy(UdpAddress));
-            SettingRow("\uE774","UDP "+kind,Horizontal(udpAddress,copyUdp));
-        }
+        SettingRow("\uE774","传输协议",ProtocolButtons(P.ProtocolLabel,x=>_=SwitchProtocol(x)));
         if(!App.Lite)Section("网络活动");
         var activity=new StackPanel();
-        up=T("",17);down=T("",17);delay=T("",17);
-        activity.Children.Add(Columns(new double[]{1,1,1},Metric("\uE74A","上传速率",up),Metric("\uE74B","下载速率",down),Metric("\uE9D9","平均往返延迟",delay)));
+        up=T("",17);down=T("",17);
+        activity.Children.Add(Columns(new double[]{1,1},Metric("\uE74A","上传速率",up),Metric("\uE74B","下载速率",down)));
         chart=new Canvas{Height=77,ClipToBounds=true,Margin=new Thickness(0,10,0,0)};
         chart.SizeChanged+=(_,_)=>Draw();activity.Children.Add(chart);
         chartNote=T("",12,"Muted");

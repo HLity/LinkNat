@@ -1,6 +1,7 @@
 package xyz.hlity.linknat;
 
 import android.app.*;
+import android.animation.*;
 import android.content.*;
 import android.content.res.Configuration;
 import android.graphics.*;
@@ -27,6 +28,9 @@ public final class Main extends Activity {
     LinearLayout root,body,nav;
     ScrollView scroll;
     TextView state,stats,action,remote,notice,localIp;
+    LinearLayout members;
+    TextView speedState;
+    java.util.Map<String,String> displayed;
     final Handler handler=new Handler(Looper.getMainLooper());
     final Runnable tick=new Runnable(){public void run(){update();handler.postDelayed(this,1000);}};
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -45,9 +49,24 @@ public final class Main extends Activity {
     }
     void space(LinearLayout group,int n){group.addView(new Space(this),1,dp(n));}
     void flex(LinearLayout g,View v){g.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
+    ObjectAnimator scale(View v,float size,int duration){
+        var a=ObjectAnimator.ofPropertyValuesHolder(v,PropertyValuesHolder.ofFloat(View.SCALE_X,size),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y,size));
+        a.setDuration(duration);
+        a.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        return a;
+    }
+    void feedback(View v){
+        var press=new StateListAnimator();
+        press.addState(new int[]{android.R.attr.state_pressed,android.R.attr.state_enabled},scale(v,.969f,85));
+        press.addState(new int[0],scale(v,1f,175));
+        v.setStateListAnimator(press);
+        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+            v instanceof TextView&&!(v instanceof CheckBox)?0x38ffffff:(highlight&0xffffff)|0x29000000),null,shape(Color.WHITE,22)));
+    }
     void tap(View v,Runnable fn){
-        v.setFocusable(true);v.setOnClickListener(view->fn.run());
-        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x20808080),null,shape(Color.WHITE,19)));
+        v.setFocusable(true);v.setOnClickListener(view->{view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);fn.run();});
+        feedback(v);
     }
     LinearLayout group(int color){
         LinearLayout c=box(false);c.setBackground(shape(color,17));pad(c,16,5);body.addView(c);space(body,14);return c;
@@ -117,6 +136,16 @@ public final class Main extends Activity {
     }
     final String[] tabs={"首页","网络","设置"};
     void render(int index){
+        int from=page;
+        body.animate().cancel();
+        body.setAlpha(1f);body.setTranslationX(0);
+        if(index!=from&&ValueAnimator.areAnimatorsEnabled()){
+            boolean nested=index>SETTINGS||from>SETTINGS;
+            body.setTranslationX(dp(nested?64:18)*(index>from?1:-1));
+            body.setAlpha(.15f);
+            body.animate().translationX(0).alpha(1f).setDuration(nested?275:175)
+                .setInterpolator(new android.view.animation.PathInterpolator(.18f,.78f,.22f,1)).start();
+        }
         page=index;body.removeAllViews();nav.removeAllViews();scroll.scrollTo(0,0);
         boolean detail=index==THEME||index==ABOUT;
         nav.setVisibility(detail?View.GONE:View.VISIBLE);
@@ -168,17 +197,24 @@ public final class Main extends Activity {
         LinearLayout line=box(true);ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.mark);
         line.addView(mark,dp(43),dp(43));LinearLayout info=box(false);info.setPadding(dp(15),0,0,0);
         state=text("",22,ink,true);info.addView(state);space(info,4);
-        info.addView(text(net.mode()+"  ·  "+(net.hosted()?"邀请码":"手动地址"),14,muted,false));
+        info.addView(text(net.mode()+"  ·  "+(net.creating()?"创建网络":net.hosted()?"邀请码":"手动地址"),14,muted,false));
         flex(line,info);hero.addView(line);space(hero,22);
         action=button("",this::toggle);hero.addView(action);space(hero,8);
         notice=text("",14,dark?0xffffb670:0xff954500,false);pad(notice,8,8);body.addView(notice);
         LinearLayout details=group(card);
+        row(details,"设备名称",net.device(),null);
         localIp=row(details,"虚拟地址","",()->{if(!net.address.isEmpty()){copy(net.address);toast("已复制");}});
-        remote=row(details,net.hosted()?"同步服务器":"节点地址","",null);
-        if(!net.hosted()&&net.mode().equals("UDP+TCP")&&!net.prefs.getString("secondary","").isEmpty())
+        if(net.creating()){
+            row(details,"监听端口",net.port(),null);
+            remote=row(details,"本机地址","",()->{
+                if(!net.localEndpoint.isEmpty()){copy(net.localEndpoint);toast("已复制本机地址");}
+            });
+        }else remote=row(details,net.hosted()?"同步服务器":"节点地址","",null);
+        if(!net.creating()&&!net.hosted()&&net.mode().equals("UDP+TCP")&&!net.prefs.getString("secondary","").isEmpty())
             row(details,"UDP 地址",net.prefs.getString("secondary",""),null);
         row(details,"路由范围","10.78.0.0/24",null);
         stats=text("",14,muted,false);pad(stats,0,10);details.addView(stats);
+        members=group(card);displayed=null;
         LinearLayout local=group(card);
         row(local,"网络配置","",()->render(1));update();
     }
@@ -186,22 +222,40 @@ public final class Main extends Activity {
         if(page!=0||state==null)return;
         boolean waiting=net.busy||net.starting||net.stopping;
         state.setText(net.stopping?"正在断开":waiting?"处理中…":net.up?(net.address.isEmpty()?"分配地址中":net.members>0?"已连接":"等待成员"):"未连接");
-        action.setText(net.stopping?"正在断开…":net.up?"断开连接":net.configured()?"连接网络":"配置网络");
+        action.setText(net.stopping?"正在断开…":net.creating()?(net.up?"停止网络":"启动网络"):net.up?"断开连接":net.configured()?"连接网络":"配置网络");
         action.setEnabled(!waiting);action.setAlpha(waiting?.55f:1f);
         localIp.setText(net.address.isEmpty()?"未分配":net.address);
-        remote.setText(net.endpoint().isEmpty()?"—":net.endpoint());notice.setText(net.issue);
-        notice.setVisibility(net.issue.isEmpty()?View.GONE:View.VISIBLE);
+        String target=net.creating()?net.localEndpoint:net.endpoint();
+        remote.setText(target.isEmpty()?"—":target);
+        String message=net.issue.isEmpty()&&net.up&&net.members==0&&!waiting?net.waitingReason:net.issue;
+        notice.setText(message);
+        notice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
         stats.setVisibility(net.up?View.VISIBLE:View.GONE);
         stats.setText(net.summary);
+        var online=net.online;
+        if(!online.equals(displayed)){
+            displayed=online;members.removeAllViews();
+            members.setVisibility(online.isEmpty()?View.GONE:View.VISIBLE);
+            online.forEach((ip,name)->{
+                row(members,name,ip,()->{copy(ip);toast("已复制虚拟地址");});
+            });
+            speedState=row(members,"带宽测试","",null);
+        }
+        var speed=net.speed;
+        speedState.setText(speed==null?"正在准备":speed.status());
     }
     interface Job {void run() throws Exception;}
-    void submit(Job job){
+    void submit(Job job){submit(job,false);}
+    void submit(Job job,boolean startAfterSave){
         if(net.busy)return;net.busy=true;update();
         net.worker.execute(()->{
             String msg="";
             try{job.run();}catch(Exception e){msg=e instanceof IOException&&e.getMessage()!=null?e.getMessage():"操作失败，请检查密钥、网络配置和 VPN 授权";}
             net.busy=false;net.issue=msg;
-            runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()){if(net.issue.isEmpty())render(0);else{toast(net.issue);update();}}});
+            runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()){
+                if(net.issue.isEmpty()){render(0);if(startAfterSave)toggle();}
+                else{toast(net.issue);update();}
+            }});
         });
     }
     void toggle(){
@@ -222,24 +276,60 @@ public final class Main extends Activity {
     }
     void editor(){
         if(net.up||net.starting||net.stopping){row(group(card),"网络运行中","返回首页",()->render(0));return;}
+        LinearLayout roles=box(true);body.addView(roles);space(body,14);
+        TextView join=button("加入网络",()->{}),create=button("创建网络",()->{});
+        flex(roles,join);roles.addView(new Space(this),dp(8),1);flex(roles,create);
+        create.setSelected(net.creating());
+        int plain=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        EditText device=input(group(card),"设备名称","device","其他成员看到的名称",plain);
+        device.setText(net.device());
+        device.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
         LinearLayout modes=group(card);
         String[] options={"UDP+TCP","TCP","UDP"};
         TextView selected=row(modes,"传输协议",net.mode(),null);
         LinearLayout buttons=box(true);modes.addView(buttons);space(modes,10);
         LinearLayout g=group(card);
-        CheckBox sync=switchRow(g,"使用邀请码加入",net.hosted());
+        boolean invited=net.prefs.getBoolean("hosted",true);
+        CheckBox sync=switchRow(g,"使用邀请码加入",invited);
         LinearLayout auto=box(false),manual=box(false);g.addView(auto);g.addView(manual);
-        int plain=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         EditText host=input(auto,"同步服务器域名","directory","输入域名",plain);
         int secret=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        EditText code=input(auto,"邀请码","blank",net.configured()&&net.hosted()?"留空保留原邀请码":"输入邀请码",secret);
-        EditText ip=input(manual,"节点地址（双协议填 TCP 地址）","primary","IPv4 或域名:端口",plain);
+        EditText code=input(auto,"邀请码","blank",net.prefs.contains("credential2")&&invited?"留空保留原邀请码":"输入邀请码",secret);
+        LinearLayout tcp=box(false);manual.addView(tcp);
+        EditText ip=input(tcp,"TCP 地址","primary","IPv4 或域名:端口",plain);
         LinearLayout extra=box(false);manual.addView(extra);
         EditText udp=input(extra,"UDP 地址","secondary","留空使用相同地址和端口",plain);
-        EditText password=input(manual,"网络密码","blank",net.configured()&&!net.hosted()?"留空保留原密码":"输入网络密码",secret);
+        if(net.mode().equals("UDP"))udp.setText(net.udpEndpoint());
+        EditText password=input(manual,"网络密码","blank",net.prefs.contains("credential2")&&!invited?"留空保留原密码":"输入网络密码",secret);
+        LinearLayout room=box(false);g.addView(room);
+        EditText port=input(room,"本地监听端口","port","31880",InputType.TYPE_CLASS_NUMBER);
+        port.setText(net.port());
+        EditText roomPass=input(room,"网络密码","blank",net.prefs.contains("roomCredential")?"留空保留开房密码":"设置网络密码",secret);
+        TextView save=button("",()->{
+            boolean creating=create.isSelected(),enabled=sync.isChecked();
+            String h=value(host),addr=value(ip),second=value(udp),mode=selected.getText().toString(),p=value(port);
+            String pass=(creating?roomPass:enabled?code:password).getText().toString();
+            String name=value(device);
+            if(!creating&&!enabled&&mode.equals("UDP")&&second.isEmpty()){toast("请填写 UDP 地址");return;}
+            submit(()->net.save(creating,enabled,h,addr,second,mode,pass,p,name),creating);
+        });
+        body.addView(save);
         Runnable change=()->{
-            auto.setVisibility(sync.isChecked()?View.VISIBLE:View.GONE);manual.setVisibility(sync.isChecked()?View.GONE:View.VISIBLE);
-            extra.setVisibility(selected.getText().equals(options[0])?View.VISIBLE:View.GONE);
+            boolean creating=create.isSelected();
+            join.setSelected(!creating);
+            for(TextView b:new TextView[]{join,create}){
+                b.setTextColor(b.isSelected()?Color.WHITE:ink);
+                b.setBackground(shape(b.isSelected()?accent:card,28));
+            }
+            save.setText(creating?"创建并启动":"保存配置");
+            room.setVisibility(creating?View.VISIBLE:View.GONE);
+            sync.setVisibility(creating?View.GONE:View.VISIBLE);
+            auto.setVisibility(!creating&&sync.isChecked()?View.VISIBLE:View.GONE);
+            manual.setVisibility(!creating&&!sync.isChecked()?View.VISIBLE:View.GONE);
+            boolean onlyUdp=selected.getText().equals("UDP");
+            tcp.setVisibility(onlyUdp?View.GONE:View.VISIBLE);
+            extra.setVisibility(selected.getText().equals("TCP")?View.GONE:View.VISIBLE);
+            udp.setHint(onlyUdp?"IPv4 或域名:端口":"留空使用相同地址和端口");
             for(int i=0;i<buttons.getChildCount();i++){
                 TextView b=(TextView)buttons.getChildAt(i);
                 boolean on=b.getText().equals(selected.getText());b.setTextColor(on?Color.WHITE:ink);
@@ -247,29 +337,43 @@ public final class Main extends Activity {
             }
         };
         for(String option:options){
-            TextView b=text(option,13,ink,true);b.setGravity(Gravity.CENTER);b.setMinHeight(dp(46));
-            tap(b,()->{selected.setText(option);change.run();});
+            TextView b=text(option,13,ink,true);b.setGravity(Gravity.CENTER);b.setMinHeight(dp(48));
+            tap(b,()->{
+                if(option.equals("UDP")&&value(udp).isEmpty())udp.setText(value(ip));
+                selected.setText(option);change.run();
+            });
             var lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);buttons.addView(b,lp);
         }
+        tap(join,()->{create.setSelected(false);change.run();});
+        tap(create,()->{create.setSelected(true);change.run();});
         sync.setOnCheckedChangeListener((v,on)->change.run());change.run();
-        body.addView(button("保存配置",()->{
-            boolean enabled=sync.isChecked();String h=value(host),addr=value(ip),second=value(udp),mode=selected.getText().toString();
-            String pass=(enabled?code:password).getText().toString();
-            submit(()->net.save(enabled,h,addr,second,mode,pass));
-        }));
     }
     String value(EditText e){return e.getText().toString().trim();}
     CheckBox switchRow(LinearLayout group,String title,boolean on){
         CheckBox toggle=new CheckBox(this){
             final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            float progress=on?1f:0f;
+            ValueAnimator slide;
+            @Override public void setChecked(boolean value){
+                boolean animate=isLaidOut()&&isChecked()!=value&&ValueAnimator.areAnimatorsEnabled();
+                if(slide!=null)slide.cancel();
+                if(animate){
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    slide=ValueAnimator.ofFloat(progress,value?1f:0f);
+                    slide.setDuration(170);
+                    slide.addUpdateListener(a->{progress=(float)a.getAnimatedValue();invalidate();});
+                    slide.start();
+                }else progress=value?1f:0f;
+                super.setChecked(value);
+            }
             @Override public CharSequence getAccessibilityClassName(){return "android.widget.Switch";}
             @Override protected void onDraw(Canvas c){
                 super.onDraw(c);
                 float x=getWidth()-dp(46),y=getHeight()/2f;
-                paint.setColor(isChecked()?accent:dark?0xff45424c:monet?mix(card,accent,.18f):0xffe6e6e6);
+                paint.setColor(mix(dark?0xff45424c:monet?mix(card,accent,.18f):0xffe6e6e6,accent,progress));
                 c.drawRoundRect(x,y-dp(13),getWidth(),y+dp(13),dp(13),dp(13),paint);
                 paint.setColor(isChecked()||!monet?Color.WHITE:muted);
-                c.drawCircle(x+dp(isChecked()?33:13),y,dp(9),paint);
+                c.drawCircle(x+dp(13)+dp(20)*progress,y,dp(9),paint);
             }
         };
         toggle.setButtonDrawable((Drawable)null);toggle.setBackground(null);
@@ -277,11 +381,17 @@ public final class Main extends Activity {
         toggle.setPadding(0,dp(8),dp(58),dp(8));toggle.setText(title);toggle.setTextSize(16);
         toggle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));toggle.setTextColor(ink);
         toggle.setChecked(on);toggle.setSaveEnabled(false);
-        toggle.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x20808080),null,shape(Color.WHITE,14)));
+        feedback(toggle);
         group.addView(toggle);return toggle;
     }
     void restyle(SharedPreferences.Editor edit){
-        int y=scroll.getScrollY();edit.apply();layout();scroll.post(()->scroll.scrollTo(0,y));
+        int y=scroll.getScrollY();edit.apply();
+        var source=body;
+        source.postDelayed(()->{
+            if(isDestroyed()||source!=body)return;
+            if(page!=THEME){layout();return;}
+            layout();scroll.post(()->scroll.scrollTo(0,y));
+        },ValueAnimator.areAnimatorsEnabled()?175:0);
     }
     void preview(LinearLayout pair,boolean night){
         LinearLayout option=box(false);
@@ -332,6 +442,8 @@ public final class Main extends Activity {
         int width=Math.min(dp(196),anchor.getWidth());
         menu=new PopupWindow(list,width,-2,true);
         menu.setBackgroundDrawable(shape(card,23));menu.setElevation(dp(12));menu.setOutsideTouchable(true);
+        menu.setEnterTransition(new android.transition.Fade().setDuration(155));
+        menu.setExitTransition(new android.transition.Fade().setDuration(110));
         list.setClipToOutline(true);list.setBackground(shape(card,23));
         int selected=selectedAccent;
         for(int i=0;i<=colors.length;i++){

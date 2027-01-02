@@ -11,11 +11,31 @@ using System.Text.Json.Serialization;
 
 namespace LinkNat;
 
-public record Peer(string Name,int Id,string Address,string Route,long Delay);
+public record Peer(string Name,int Id,string Address,string Route,long Delay){
+    public Dictionary<string,(long Up,long Down)> Links {get;}=new();
+    public Dictionary<string,ChannelStats> Channels {get;}=new();
+}
+public class ChannelStats {
+    public string Protocol;
+    public long Micros;
+    public double Up=-1,Down=-1;
+}
+public class Usage {
+    public string Name {get;set;}
+    public string Address {get;set;}
+    public long Up {get;set;}
+    public long Down {get;set;}
+    public bool Measured {get;set;}
+}
 public class Profile {
+    public Dictionary<string,Usage> Traffic {get;set;}=new();
     public string Name {get;set;}="尚未加入网络";
     public bool Gateway {get;set;}
-    public string Protocol {get;set;}="TCP";
+    public string Protocol {get;set;}="UDP+TCP";
+    public Dictionary<int,string> Preferences {get;set;}=new();
+    public string PreferenceRoom {get;set;}="";
+    [JsonIgnore] public string ProtocolLabel=>Dual?"自动":Protocol;
+    [JsonIgnore] public string Target=>Protocol=="UDP"?Udp:Endpoint;
     public string Endpoint {get;set;}="";
     public string UdpEndpoint {get;set;}="";
     public string Server {get;set;}="";
@@ -50,7 +70,7 @@ public class Profile {
         }
         if(Gateway)return;
         ValidateAddress(Endpoint);
-        if(Dual)ValidateAddress(Udp);
+        if(UdpEndpoint!="")ValidateAddress(Udp);
     }
     public static void ValidateAddress(string value){
         var parts=value.Split(':');
@@ -73,8 +93,14 @@ public class Store {
     public bool Maximized {get;set;}
     public static readonly string Root=AppContext.BaseDirectory;
     public static readonly string Data=Path.Combine(Root,"Data");
+#if DEBUG
+    static Store(){
+        if(Array.Exists(Environment.GetCommandLineArgs(),x=>x=="--offline-check"))
+            Data=Path.Combine(Root,"OfflineCheck");
+    }
+#endif
     public static readonly string Tools=Path.Combine(Root,"Tools");
-    static readonly string FileName=Path.Combine(Data,App.Lite?"networks.json":"networks-v2.json");
+    static string FileName=>Path.Combine(Data,App.Lite?"networks.json":"networks-v2.json");
     readonly Profile empty=new();
     public Profile Current()=>Profiles.Count==0?empty:Profiles[Index];
     public static Store Load(){

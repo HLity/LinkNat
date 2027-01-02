@@ -213,6 +213,7 @@ public partial class Shell {
             }
             SaveGeometry();
         }
+        generation++;ResetMeter();updating?.Cancel();adapter.Dispose();
         timer.Stop();flyout?.Close();tray.Dispose();
         SystemEvents.UserPreferenceChanged-=PreferencesChanged;
     }

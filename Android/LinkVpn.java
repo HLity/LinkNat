@@ -28,12 +28,24 @@ public final class LinkVpn extends VpnService {
         var open=PendingIntent.getActivity(this,0,new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
         startForeground(1,new Notification.Builder(this,channel).setSmallIcon(R.drawable.mark)
             .setContentTitle("LinkNat").setContentText(net.mode()+" · 10.78.0.0/24").setContentIntent(open).setOngoing(true).build());
-        task=net.worker.scheduleWithFixedDelay(this::tick,0,2,TimeUnit.SECONDS);
+        task=net.worker.scheduleWithFixedDelay(this::tick,0,1,TimeUnit.SECONDS);
         return START_NOT_STICKY;
     }
     private static int ip(JSONObject inet){
         JSONObject addr=inet==null?null:inet.optJSONObject("address");
         return addr==null?0:addr.optInt("addr");
+    }
+    private String localEndpoint(){
+        var cm=getSystemService(android.net.ConnectivityManager.class);
+        var activeNetwork=cm.getActiveNetwork();
+        if(activeNetwork==null)return "";
+        var links=cm.getLinkProperties(activeNetwork);
+        if(links!=null)for(var link:links.getLinkAddresses()){
+            var ip=link.getAddress();
+            if(ip instanceof java.net.Inet4Address&&!ip.isLoopbackAddress()&&!ip.isLinkLocalAddress()
+                &&!ip.getHostAddress().startsWith("10.78.0."))return ip.getHostAddress()+":"+net.port();
+        }
+        return "";
     }
     private void tick(){
         if(closed)return;
@@ -73,22 +85,28 @@ public final class LinkVpn extends VpnService {
             if(!address.equals(net.address)){
                 if(closed)return;
                 var next=new Builder().setSession("LinkNat").setMtu(1360).addAddress(address,24)
-                    .addRoute("10.78.0.0",24).addDisallowedApplication(getPackageName()).establish();
+                    .addRoute("10.78.0.0",24).establish();
                 if(next==null)throw new IOException("请重新授权 VPN");
                 if(closed){next.close();return;}
                 if(tun!=null)tun.close();
                 tun=next;
                 if(EasyTierJNI.setTunFd("LinkNat",tun.getFd())!=0)throw new IOException("无法接入虚拟网卡");
-                net.address=address;
+                net.stopSpeed();net.address=address;
             }
+            if(net.creating())net.localEndpoint=localEndpoint();
             JSONArray routes=info.optJSONArray("routes");
-            int count=0;
+            var online=new java.util.LinkedHashMap<String,String>();
             if(routes!=null)for(int i=0;i<routes.length();i++){
-                int remote=ip(routes.getJSONObject(i).optJSONObject("ipv4_addr"));
-                if(remote!=local&&(remote>>>8)==0x0a4e00)count++;
+                JSONObject route=routes.getJSONObject(i);
+                int remote=ip(route.optJSONObject("ipv4_addr"));
+                if(remote!=local&&(remote>>>8)==0x0a4e00)
+                    online.put("10.78.0."+(remote&255),route.optString("hostname","成员"));
             }
-            net.members=count;
-            net.summary=count+" 位远端成员";
+            if(net.members>0&&online.isEmpty())refresh=0;
+            net.online=online;
+            net.ensureSpeed();
+            net.members=online.size();
+            net.summary=net.members+" 位远端成员";
         }catch(Exception|LinkageError e){
             if(closed)return;
             net.issue=e instanceof IOException&&e.getMessage()!=null?e.getMessage():"连接失败，请检查 VPN 授权和网络配置";
@@ -97,12 +115,13 @@ public final class LinkVpn extends VpnService {
     }
     private String identity(String config){return config.split("\\[\\[peer\\]\\]|\\[flags\\]",2)[0];}
     private void release(){
+        net.stopSpeed();
         if(!active.isEmpty()){
             try{EasyTierJNI.deleteNetworkInstance("LinkNat");}catch(Exception|LinkageError ignored){}
             active="";
         }
         if(tun!=null){try{tun.close();}catch(IOException ignored){}tun=null;}
-        net.address="";net.members=0;net.summary="";
+        net.address="";net.localEndpoint="";net.members=0;net.summary="";net.online=java.util.Collections.emptyMap();
     }
     // Android may keep a VPN service bound after stopSelf. Release before waiting for destruction.
     synchronized void shutdown(){
